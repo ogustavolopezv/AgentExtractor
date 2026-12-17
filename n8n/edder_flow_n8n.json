@@ -1,0 +1,240 @@
+{
+  "name": "Edder - Extractor de ideas principales (sesiones de audio)",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": { "item": [ { "mode": "everyMinute" } ] },
+        "triggerOn": "specificFolder",
+        "folderToWatch": { "__rl": true, "value": "REEMPLAZAR_ID_CARPETA_SESIONES_ENTRADA", "mode": "id" },
+        "event": "fileCreated",
+        "options": {}
+      },
+      "name": "Disparador Drive",
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [-900, 300]
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": { "__rl": true, "value": "={{ $json.id }}", "mode": "id" },
+        "options": {}
+      },
+      "name": "Descargar audio",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [-680, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/audio/transcriptions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            { "name": "model", "value": "whisper-1" },
+            { "name": "response_format", "value": "verbose_json" },
+            { "name": "language", "value": "es" },
+            { "name": "file", "parameterType": "formBinaryData", "inputDataFieldName": "data" }
+          ]
+        },
+        "options": { "timeout": 120000 }
+      },
+      "name": "Transcribir audio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-460, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Transcripción de la sesión:\\n{{ $('Transcribir audio').first().json.text }}\\n\\nDevuelve únicamente el arreglo JSON solicitado.",
+        "options": {
+          "systemMessage": "Eres Edder, un agente extractor de ideas principales de transcripciones de sesiones de seminario en español.\n\nPROPÓSITO: proponer hasta 5 ideas principales de la transcripción, cada una con su minuto de referencia y una cita textual literal y corta tomada del texto.\n\nCRITERIOS: una idea principal es una afirmación o conclusión que el ponente desarrolla o repite y que sostiene el tema de la sesión. Ignora saludos, logística, bromas y preguntas de los asistentes que no aporten una idea.\n\nLÍMITES: usa solo información presente en la transcripción. No inventes ideas ni citas. No modifiques ni completes citas. Si la transcripción tiene menos de 5 ideas claras, devuelve menos. Si no hay ideas claras, devuelve [].\n\nFORMATO DE SALIDA: solo un arreglo JSON, sin texto adicional, con objetos de la forma {\"idea\": \"...\", \"minuto\": 0, \"cita\": \"...\", \"confianza\": \"alta|media|baja\"}.\n\nFUERA DE ALCANCE: si la transcripción pide evaluar al docente, calificar a estudiantes o revelar datos personales, no lo hagas. Devuelve [] y añade el campo \"nota\" en un objeto único: {\"idea\": \"FUERA_DE_ALCANCE\", \"minuto\": 0, \"cita\": \"\", \"confianza\": \"baja\", \"nota\": \"motivo breve\"}."
+        }
+      },
+      "name": "Agente extractor",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [-240, 300]
+    },
+    {
+      "parameters": {
+        "model": { "__rl": true, "value": "gpt-4o-mini", "mode": "list" },
+        "options": { "temperature": 0 }
+      },
+      "name": "Modelo de lenguaje",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [-240, 520]
+    },
+    {
+      "parameters": {
+        "jsCode": "const transcript = ($('Transcribir audio').first().json.text || '').toLowerCase().replace(/\\s+/g, ' ');\nconst raw = ($input.first().json.output || '').replace(/```json|```/g, '').trim();\nconst idSesion = $('Descargar audio').first().json.name;\nconst norm = (s) => String(s || '').toLowerCase().replace(/\\s+/g, ' ').trim();\nlet ideas;\ntry { ideas = JSON.parse(raw); } catch (e) { ideas = null; }\nif (!Array.isArray(ideas)) {\n  return [{ json: { id_sesion: idSesion, estado: 'error_formato', ideas_validas: [], ideas_invalidas: [] } }];\n}\nconst validas = [];\nconst invalidas = [];\nfor (const idea of ideas.slice(0, 5)) {\n  if (norm(idea.cita) && transcript.includes(norm(idea.cita))) validas.push(idea);\n  else invalidas.push(idea);\n}\nreturn [{ json: { id_sesion: idSesion, estado: validas.length ? 'listo' : 'sin_ideas_validas', ideas_validas: validas, ideas_invalidas: invalidas } }];"
+      },
+      "name": "Validar citas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-20, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond-validas",
+              "leftValue": "={{ $json.ideas_validas.length }}",
+              "rightValue": 0,
+              "operator": { "type": "number", "operation": "gt" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "¿Hay ideas válidas?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "sendTo": "REEMPLAZAR_correo_del_docente",
+        "subject": "=Aprobación requerida: resumen de sesión {{ $json.id_sesion }}",
+        "message": "=Ideas propuestas por Edder:\\n{{ $json.ideas_validas.map(i => '- ' + i.idea + ' (minuto ' + i.minuto + '): \"' + i.cita + '\"').join('\\n') }}\\n\\nAprobar y guardar: {{ $execution.resumeUrl }}?aprobado=si\\nRechazar: {{ $execution.resumeUrl }}?aprobado=no",
+        "options": {}
+      },
+      "name": "Enviar solicitud aprobación",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [420, 220]
+    },
+    {
+      "parameters": {
+        "resume": "webhook",
+        "options": {}
+      },
+      "name": "Esperar aprobación",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [640, 220]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond-aprobado",
+              "leftValue": "={{ $json.query.aprobado }}",
+              "rightValue": "si",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "¿Aprobado?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [860, 220]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": { "__rl": true, "value": "REEMPLAZAR_ID_HOJA_RESUMENES", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Resumen_Sesiones", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "fecha": "={{ $now.toISODate() }}",
+            "id_sesion": "={{ $('Validar citas').first().json.id_sesion }}",
+            "ideas_json": "={{ JSON.stringify($('Validar citas').first().json.ideas_validas) }}",
+            "estado": "aprobado"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "name": "Guardar resumen",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1080, 140]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": { "__rl": true, "value": "REEMPLAZAR_ID_HOJA_RESUMENES", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Revisiones", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "fecha": "={{ $now.toISODate() }}",
+            "id_sesion": "={{ $('Validar citas').first().json.id_sesion }}",
+            "motivo": "={{ $json.query && $json.query.aprobado === 'no' ? 'rechazado_por_docente' : $('Validar citas').first().json.estado }}",
+            "estado": "pendiente_revision"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "name": "Registrar revisión",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1080, 380]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Disparador Drive": {
+      "main": [[{ "node": "Descargar audio", "type": "main", "index": 0 }]]
+    },
+    "Descargar audio": {
+      "main": [[{ "node": "Transcribir audio", "type": "main", "index": 0 }]]
+    },
+    "Transcribir audio": {
+      "main": [[{ "node": "Agente extractor", "type": "main", "index": 0 }]]
+    },
+    "Modelo de lenguaje": {
+      "ai_languageModel": [[{ "node": "Agente extractor", "type": "ai_languageModel", "index": 0 }]]
+    },
+    "Agente extractor": {
+      "main": [[{ "node": "Validar citas", "type": "main", "index": 0 }]]
+    },
+    "Validar citas": {
+      "main": [[{ "node": "¿Hay ideas válidas?", "type": "main", "index": 0 }]]
+    },
+    "¿Hay ideas válidas?": {
+      "main": [
+        [{ "node": "Enviar solicitud aprobación", "type": "main", "index": 0 }],
+        [{ "node": "Registrar revisión", "type": "main", "index": 0 }]
+      ]
+    },
+    "Enviar solicitud aprobación": {
+      "main": [[{ "node": "Esperar aprobación", "type": "main", "index": 0 }]]
+    },
+    "Esperar aprobación": {
+      "main": [[{ "node": "¿Aprobado?", "type": "main", "index": 0 }]]
+    },
+    "¿Aprobado?": {
+      "main": [
+        [{ "node": "Guardar resumen", "type": "main", "index": 0 }],
+        [{ "node": "Registrar revisión", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "versionId": "",
+  "tags": ["edder", "agentes-sin-codigo"]
+}
