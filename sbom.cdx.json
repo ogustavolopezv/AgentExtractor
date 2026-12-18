@@ -1,0 +1,32 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:00000000-0000-0000-0000-000000000000",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-18T00:00:00Z",
+    "component": {
+      "type": "application",
+      "name": "edder",
+      "version": "0.1.0",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "openvino-genai",
+      "version": "",
+      "purl": "pkg:pypi/openvino-genai@",
+      "hashes": [{ "alg": "SHA-256", "content": "" }]
+    },
+    {
+      "type": "machine-learning-model",
+      "name": "[nombre del modelo]",
+      "version": "",
+      "externalReferences": [
+        { "type": "distribution", "url": "https://huggingface.co/" }
+      ]
+    }
+  ]
+}
