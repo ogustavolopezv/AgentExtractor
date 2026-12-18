@@ -10,8 +10,10 @@ wheels/
 .venv
 
 # Project ignores
-audio/
-img/
-summaries/
-transcriptions/
+data/audio/
+data/img/
+data/summaries/
+data/transcriptions/
 ffmpeg.exe
+lopez_oscar_AgentesSinCodigo.pdf
+lopez_oscar_ProyectoCodigo.pdf
